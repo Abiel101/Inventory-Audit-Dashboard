@@ -75,6 +75,17 @@ export function AuditWorkspace({ state, update }) {
   }, [audit?.id]);
 
   const tally = useMemo(() => (audit ? auditTally(audit) : null), [audit]);
+  const auditItemsByIdentifier = useMemo(() => {
+    const bySku = new Map();
+    const byStyle = new Map();
+    (audit?.items ?? []).forEach((item) => {
+      const sku = compareKey(item.sku);
+      const style = compareKey(item.style);
+      if (sku && !bySku.has(sku)) bySku.set(sku, item);
+      if (style && !byStyle.has(style)) byStyle.set(style, item);
+    });
+    return { bySku, byStyle };
+  }, [audit?.items]);
   if (!audit) return <Empty title="No audit selected" detail="Start an audit from the dashboard or calendar to begin scanning." />;
 
   const displayName = String(audit.name).startsWith(audit.category) ? String(audit.name).replace(audit.category, caseAbbreviation(audit.category)) : audit.name;
@@ -128,7 +139,7 @@ export function AuditWorkspace({ state, update }) {
     if (!locationName || !sku.trim()) return false;
     const lookup = (list) => byStyle ? list.find((item) => identifiersMatch(item.style, sku)) : list.find((item) => identifiersMatch(item.sku, sku)) ?? list.find((item) => identifiersMatch(item.style, sku));
     const reference = lookup(audit.items) ?? lookup(state.inventory ?? []);
-    patch({ scans: [...audit.scans, { id: crypto.randomUUID(), sku: reference?.sku ?? sku.trim(), description: reference?.description ?? "", style: reference?.style ?? "", qty: 1, section: audit.scans.find((scan) => scan.location === locationName)?.section ?? audit.sectionsCompleted ?? 0, location: locationName, timestamp: new Date().toISOString() }] });
+    patch({ scans: [...audit.scans, { id: crypto.randomUUID(), sku: reference?.sku ?? sku.trim(), description: reference?.description ?? "", style: reference?.style ?? "", category: reference ? categoryOf(reference) : "", qty: 1, section: audit.scans.find((scan) => scan.location === locationName)?.section ?? audit.sectionsCompleted ?? 0, location: locationName, timestamp: new Date().toISOString() }] });
     return true;
   };
   const reopenSection = (name) => {
@@ -163,7 +174,42 @@ export function AuditWorkspace({ state, update }) {
     const match = inventoryFor(scan);
     return match ? categoryOf(match) : null;
   };
-  const auditItemFor = (scan) => audit.items.find((item) => identifiersMatch(item.sku, scan.sku)) ?? audit.items.find((item) => identifiersMatch(item.style, scan.sku));
+  const auditItemFor = (scan) => {
+    const key = compareKey(scan.sku);
+    return auditItemsByIdentifier.bySku.get(key) ?? auditItemsByIdentifier.byStyle.get(key);
+  };
+  const caseCategoryForScan = (scan) => {
+    const status = tally.status(scan);
+    const item = auditItemFor(scan);
+    const categories = audit.categories ?? [audit.category];
+    const savedCategory = categories.includes(scan.category) ? scan.category : null;
+    const category = status === "extra" ? caseFor(scan) : savedCategory ?? (item ? categoryOf(item) : null);
+    return (categories.length > 1 || String(audit.category).includes(" + ")) && category === audit.category ? null : category;
+  };
+  const refreshScanDetails = () => {
+    let updated = 0;
+    const scans = audit.scans.map((scan) => {
+      const auditItem = auditItemFor(scan);
+      const sourceItem = inventoryFor(scan);
+      const reference = sourceItem ?? auditItem;
+      const category = categoryOf(auditItem ?? sourceItem ?? {});
+      if (!reference) return scan;
+      const scannedStyle = reference.style && identifiersMatch(reference.style, scan.sku) && !identifiersMatch(reference.sku, scan.sku);
+      const next = {
+        ...scan,
+        sku: scannedStyle ? reference.sku : scan.sku,
+        description: scan.description || sourceItem?.description || auditItem?.description || "",
+        style: scan.style || sourceItem?.style || auditItem?.style || "",
+        category: category === "(BLANK)" ? scan.category ?? "" : category,
+      };
+      if (next.sku === scan.sku && next.description === scan.description && next.style === scan.style && next.category === scan.category) return scan;
+      updated += 1;
+      return next;
+    });
+    if (!updated) return toast("No missing scan details could be filled from the current inventory.", { variant: "error" });
+    patch({ scans });
+    toast(`Refreshed details for ${updated} scan${updated === 1 ? "" : "s"}.`, { variant: "success" });
+  };
 
   const detailKey = detail ? compareKey(detail.sku) : "";
   const addImages = async (files) => {
@@ -207,7 +253,7 @@ export function AuditWorkspace({ state, update }) {
     { accessorKey: "description", header: "Description", meta: "wide", cell: ({ getValue }) => getValue() ? <Tooltip><TooltipTrigger asChild><span className="block w-[16rem] max-w-[16rem] cursor-default truncate whitespace-nowrap">{getValue()}</span></TooltipTrigger><TooltipContent className="max-w-md">{getValue()}</TooltipContent></Tooltip> : null },
     { accessorKey: "style", header: "Style" },
     { accessorKey: "location", header: "Location" },
-    { id: "case", header: "Case code", accessorFn: (scan) => { const category = tally.status(scan) === "extra" ? caseFor(scan) : auditItemFor(scan) ? categoryOf(auditItemFor(scan)) : null; return category ? caseAbbreviation(category) : "Unknown"; }, cell: ({ row, getValue }) => tally.status(row.original) === "extra" ? <span className="font-semibold uppercase">{caseFor(row.original) ? `In ${getValue()}` : "Not in any inventory case"}</span> : <span className="uppercase">{getValue()}</span> },
+    { id: "case", header: "Case code", accessorFn: (scan) => { const category = caseCategoryForScan(scan); return category ? caseAbbreviation(category) : "Unknown"; }, cell: ({ row, getValue }) => tally.status(row.original) === "extra" ? <span className="font-semibold uppercase">{caseFor(row.original) ? `In ${getValue()}` : "Not in any inventory case"}</span> : <span className="uppercase">{getValue()}</span> },
     { accessorKey: "qty", header: "Scanned" },
     { id: "total", header: "Audit total", accessorFn: (scan) => tally.totalFor(scan).total, cell: ({ row }) => { const { total, expected } = tally.totalFor(row.original); return expected === null ? `${total} / —` : `${total} / ${expected}`; } },
     { id: "result", header: "Result", accessorFn: (scan) => tally.status(scan), cell: ({ getValue }) => <Badge variant={resultVariant[getValue()]}>{resultLabel[getValue()]}</Badge> },
@@ -261,7 +307,7 @@ export function AuditWorkspace({ state, update }) {
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2"><Button size="sm" className="h-8 text-xs" variant="outline" disabled={!locationName || !audit.scans.some((scan) => scan.location === locationName)} onClick={completeSection}>Complete section</Button><AnimatedTabs tabs={[["sku", "SKU"], ["style", "Style #"]]} value={inputMode} onChange={setInputMode} className="w-44" listClassName="border-slate-300" /></div>
       </CardContent></Card>}
-      <Card><CardHeader className="p-3 pb-1"><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle className="text-sm">Scan log</CardTitle></div></CardHeader><CardContent className="p-3 pt-0 text-[11px] leading-tight [&_td]:px-1.5 [&_td]:py-0.5 [&_th]:h-6 [&_th]:px-1.5 [&_th]:text-[11px]"><TooltipProvider delayDuration={100}><DataTable fillScreen controlsTarget={controlsEl} columns={columns} persistKey={`${audit.id}:scan`} columnsKey="scan-log" data={[...audit.scans].reverse()} searchPlaceholder="Search scanned items..." rowClassName={(scan, previous) => cn(issueFor(scan) ? issueTone : rowTone[tally.status(scan)], previous && (previous.section ?? previous.location) !== (scan.section ?? scan.location) && "border-t-[6px] border-t-slate-400")} /></TooltipProvider></CardContent></Card>
+      <Card><CardHeader className="p-3 pb-1"><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle className="text-sm">Scan log</CardTitle><Button size="sm" variant="outline" disabled={!audit.scans.length} onClick={refreshScanDetails}><RefreshCw className="h-4 w-4" />Refresh scan details</Button></div></CardHeader><CardContent className="p-3 pt-0 text-[11px] leading-tight [&_td]:px-1.5 [&_td]:py-0.5 [&_th]:h-6 [&_th]:px-1.5 [&_th]:text-[11px]"><TooltipProvider delayDuration={100}><DataTable fillScreen controlsTarget={controlsEl} columns={columns} persistKey={`${audit.id}:scan`} columnsKey="scan-log" data={[...audit.scans].reverse()} searchPlaceholder="Search scanned items..." rowClassName={(scan, previous) => cn(issueFor(scan) ? issueTone : rowTone[tally.status(scan)], previous && (previous.section ?? previous.location) !== (scan.section ?? scan.location) && "border-t-[6px] border-t-slate-400")} /></TooltipProvider></CardContent></Card>
     </div>;
 
   const stockByKey = audit.items.reduce((map, entry) => {

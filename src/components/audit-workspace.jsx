@@ -388,11 +388,35 @@ export function AuditWorkspace({ state, update }) {
   ];
   const sectionsByColumn = sectionColumns.map(([title]) => ({ title, groups: [] }));
   [...sectionGroups].sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })).forEach((group) => sectionsByColumn[sectionColumns.findIndex(([, match]) => match(group.name))].groups.push(group));
+  const combinedSectionCategories = [...new Set([...auditCategories, ...audit.scans.map((scan) => caseCategoryForScan(scan) ?? "Other")])];
+  const combinedSectionGroups = [...audit.scans.reduce((categories, scan) => {
+    const category = caseCategoryForScan(scan) ?? "Other";
+    const locations = categories.get(category) ?? new Map();
+    locations.set(scan.location, (locations.get(scan.location) ?? 0) + (Number(scan.qty) || 0));
+    categories.set(category, locations);
+    return categories;
+  }, new Map())].map(([category, locations]) => ({
+    category,
+    groups: [...locations].map(([name, units]) => ({ name, units })),
+  }));
+  const sortedCombinedSectionGroups = combinedSectionCategories.map((category) => ({
+    category,
+    groups: combinedSectionGroups.find((group) => group.category === category)?.groups ?? [],
+  })).concat(combinedSectionGroups.filter((group) => !combinedSectionCategories.includes(group.category)));
+  sortedCombinedSectionGroups.forEach(({ category, groups }) => groups
+    .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))
+    .forEach((group) => sectionsByColumn[sectionColumns.findIndex(([, match]) => match(group.name))].groups.push({ ...group, category })));
   const sectionsPanel = sectionGroups.length ? <div className="stagger grid items-start gap-4 md:grid-cols-3">
     {sectionsByColumn.map(({ title, groups }) => <Card key={title}>
       <CardHeader className="p-3 pb-1"><CardTitle className="text-sm">{title}</CardTitle></CardHeader>
       <CardContent className="stagger space-y-1 p-3 pt-0 text-[11px] leading-tight">
-        {groups.length ? groups.map(({ name, units }) => <div key={name} className="flex w-full items-center justify-between gap-2 px-1 py-0.5"><span>{name}</span><span className="flex items-center gap-2 text-slate-500">{units} units{audit.completedLocations?.includes(name) ? <Badge variant={doneVariant(name)}>Done</Badge> : <Badge variant="secondary">Open</Badge>}</span></div>) : <p className="text-slate-500">Nothing scanned here.</p>}
+        {isCombinedAudit ? combinedSectionCategories.map((category) => {
+          const categoryGroups = groups.filter((group) => group.category === category);
+          return <div key={category} className="space-y-1">
+            <h4 className="border-b border-slate-200 px-1 pb-1 pt-2 font-semibold">{caseAbbreviation(category)}</h4>
+            {categoryGroups.length ? categoryGroups.map(({ name, units }) => <div key={`${category}:${name}`} className="flex w-full items-center justify-between gap-2 px-1 py-0.5"><span>{name}</span><span className="flex items-center gap-2 text-slate-500">{units} units{audit.completedLocations?.includes(name) ? <Badge variant={doneVariant(name)}>Done</Badge> : <Badge variant="secondary">Open</Badge>}</span></div>) : <p className="px-1 text-slate-500">Nothing scanned here.</p>}
+          </div>;
+        }) : groups.length ? groups.map(({ name, units }) => <div key={name} className="flex w-full items-center justify-between gap-2 px-1 py-0.5"><span>{name}</span><span className="flex items-center gap-2 text-slate-500">{units} units{audit.completedLocations?.includes(name) ? <Badge variant={doneVariant(name)}>Done</Badge> : <Badge variant="secondary">Open</Badge>}</span></div>) : <p className="text-slate-500">Nothing scanned here.</p>}
       </CardContent>
     </Card>)}
   </div> : <Empty title="No sections scanned" detail="This audit has no scanned sections." />;

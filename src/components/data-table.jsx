@@ -19,7 +19,17 @@ const readHidden = (key, fallback) => {
 
 // columnsKey enables a "Columns" menu; the choice is remembered across audits and sessions.
 export function DataTable({ columns, data, searchPlaceholder = "Search records...", rowClassName, onRowClick, persistKey, columnsKey, defaultHidden = [], fillScreen = false, controlsTarget = null, filters = [] }) {
-  const [activeFilter, setActiveFilter] = useState("all");
+  const filterStorageKey = persistKey ? `inventory-audit-filter:${persistKey}` : null;
+  const [activeFilter, setActiveFilterState] = useState(() => {
+    try {
+      const saved = filterStorageKey ? localStorage.getItem(filterStorageKey) : null;
+      return saved === "all" || filters.some((filter) => filter.id === saved) ? saved : "all";
+    } catch { return "all"; }
+  });
+  const setActiveFilter = (value) => {
+    setActiveFilterState(value);
+    if (filterStorageKey) { try { localStorage.setItem(filterStorageKey, value); } catch { /* applies for this session */ } }
+  };
   const [wrapText, setWrapText] = useState(false);
   const [widths, setWidths] = useState({});
   const startResize = (event, id) => {

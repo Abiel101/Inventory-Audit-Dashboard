@@ -1,7 +1,7 @@
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, ListOrdered, Search, WrapText } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { defaultVisibilityFor } from "@/lib/table-defaults";
 import { Input } from "@/components/ui/input";
@@ -85,12 +85,14 @@ export function DataTable({ columns, data, searchPlaceholder = "Search records..
     return next;
   });
   const [globalFilter, setGlobalFilter] = useState("");
+  const deferredGlobalFilter = useDeferredValue(globalFilter);
   const filterTest = filters.find((filter) => filter.id === activeFilter)?.test;
-  const filteredData = filterTest ? data.filter(filterTest) : data;
+  const filteredData = useMemo(() => filterTest ? data.filter(filterTest) : data, [data, filterTest]);
+  const filterCounts = useMemo(() => new Map(filters.map((filter) => [filter.id, data.filter(filter.test).length])), [data, filters]);
   const table = useReactTable({
     data: filteredData,
     columns,
-    state: { sorting, globalFilter, columnVisibility },
+    state: { sorting, globalFilter: deferredGlobalFilter, columnVisibility },
     onColumnVisibilityChange: setColumnVisibility,
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
@@ -117,7 +119,7 @@ export function DataTable({ columns, data, searchPlaceholder = "Search records..
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="relative w-full max-w-sm"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" /><Input value={globalFilter} onChange={(event) => setGlobalFilter(event.target.value)} className="pl-9" placeholder={searchPlaceholder} /></div>
-      {filters.length > 0 && <div className="flex flex-wrap gap-1">{[{ id: "all", label: "All" }, ...filters].map((filter) => <button key={filter.id} type="button" aria-pressed={activeFilter === filter.id} onClick={() => setActiveFilter(filter.id)} className={cn("rounded-full border px-3 py-1 text-xs font-medium", activeFilter === filter.id ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100")}>{filter.label}{filter.id !== "all" && ` (${data.filter(filter.test).length})`}</button>)}</div>}
+      {filters.length > 0 && <div className="flex flex-wrap gap-1">{[{ id: "all", label: "All" }, ...filters].map((filter) => <button key={filter.id} type="button" aria-pressed={activeFilter === filter.id} onClick={() => setActiveFilter(filter.id)} className={cn("rounded-full border px-3 py-1 text-xs font-medium", activeFilter === filter.id ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100")}>{filter.label}{filter.id !== "all" && ` (${filterCounts.get(filter.id) ?? 0})`}</button>)}</div>}
       {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     </div>
     <Table wrapperRef={wrapperRef} wrapperStyle={fillHeight ? { height: fillHeight } : undefined}>

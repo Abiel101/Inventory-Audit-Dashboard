@@ -271,9 +271,19 @@ export function AuditWorkspace({ state, update }) {
     if (entry.salesFloor != null) total.availableToSell = (total.availableToSell ?? 0) + entry.salesFloor;
     return map.set(key, total);
   }, new Map());
+  const itemsBySku = new Map();
+  const itemCategoriesBySku = new Map();
+  audit.items.forEach((entry) => {
+    const key = compareKey(entry.sku);
+    if (!itemsBySku.has(key)) itemsBySku.set(key, entry);
+    const categories = itemCategoriesBySku.get(key) ?? new Set();
+    categories.add(categoryOf(entry));
+    itemCategoriesBySku.set(key, categories);
+  });
   const itemRows = [...tally.expected].map(([sku, expected]) => {
-    const item = audit.items.find((entry) => entry.sku === sku);
-    const itemCategories = [...new Set(audit.items.filter((entry) => compareKey(entry.sku) === compareKey(sku)).map(categoryOf))];
+    const key = compareKey(sku);
+    const item = itemsBySku.get(key);
+    const itemCategories = [...(itemCategoriesBySku.get(key) ?? [])];
     const stock = stockByKey.get(compareKey(sku));
     const scanned = tally.scanned.get(sku) ?? 0;
     return { sku, note: audit.itemNotes?.[compareKey(sku)] ?? "", description: item?.description ?? "", style: item?.style ?? "", auditCategories: itemCategories, onHand: stock?.onHand ?? null, availableToSell: stock?.availableToSell ?? null, expected, scanned, remaining: Math.max(expected - scanned, 0), over: Math.max(scanned - expected, 0) };

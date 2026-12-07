@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { CheckCircle2, Download, FlaskConical, Pencil, Play, RefreshCw, Save, StickyNote, X } from "lucide-react";
+import { CheckCircle2, Download, FlaskConical, Pencil, Play, Plus, RefreshCw, Save, Search, StickyNote, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,7 @@ import { useTransition } from "@/components/ui/transition";
 import { DataTable } from "@/components/data-table";
 import { auditProgress, auditTally, cn, identifiersMatch, scanKey } from "@/lib/utils";
 import { ItemSheet, resizeImage } from "@/components/item-sheet";
-import { categoryOf, findKnownIssue } from "@/lib/inventory";
+import { categoryOf, combineAudits, findKnownIssue } from "@/lib/inventory";
 import { caseAbbreviation, exportAuditWorkbook } from "@/lib/export";
 
 const compareKey = (value) => { const key = scanKey(value); return /^\d+$/.test(key) ? key.replace(/^0+(?=\d)/, "") : key; };
@@ -61,6 +61,8 @@ export function AuditWorkspace({ state, update }) {
   const [noteDraft, setNoteDraft] = useState(audit?.finalNote ?? "");
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [mergeCandidateId, setMergeCandidateId] = useState(null);
+  const [auditSearch, setAuditSearch] = useState("");
   const [detail, setDetail] = useState(null);
   const [pinned, setPinned] = useState(false);
 
@@ -85,6 +87,26 @@ export function AuditWorkspace({ state, update }) {
   const cleanInitials = initials.trim().toUpperCase();
 
   const patch = (changes) => update((current) => ({ ...current, audits: current.audits.map((candidate) => candidate.id === audit.id ? { ...candidate, ...changes } : candidate) }));
+  const combineCandidate = state.audits.find((candidate) => candidate.id === mergeCandidateId && candidate.status !== "completed" && candidate.id !== audit.id);
+  const addAudit = () => {
+    if (!combineCandidate || closed) return;
+    let combined = false;
+    update((current) => {
+      const target = current.audits.find((candidate) => candidate.id === audit.id);
+      const source = current.audits.find((candidate) => candidate.id === combineCandidate.id);
+      if (!target || !source || target.status === "completed" || source.status === "completed") return current;
+      combined = true;
+      return { ...current, audits: current.audits.filter((candidate) => candidate.id !== source.id).map((candidate) => candidate.id === target.id ? combineAudits(target, source) : candidate) };
+    });
+    setMergeCandidateId(null);
+    if (combined) {
+      setNoteDraft((current) => [...new Set([current, combineCandidate.finalNote].filter(Boolean))].join(" · "));
+      setTab("items");
+      toast(`${caseAbbreviation(combineCandidate.category)} added to this audit.`, { variant: "success" });
+    } else {
+      toast("This audit can no longer be combined.", { variant: "error" });
+    }
+  };
 
   const start = () => { if (!cleanInitials) return; transition(phase === "paused" ? "Resuming audit" : "Starting audit", () => { patch({ phase: "running", initials: cleanInitials, startedAt: audit.startedAt ?? new Date().toISOString() }); setNotice(""); }, { detail: phase === "paused" ? "Restoring your saved progress…" : "Setting up your scan session…" }); };
   const saveAndClose = () => transition("Saving progress", () => { patch({ phase: "paused" }); navigate("/dashboard"); requestAnimationFrame(() => document.getElementById("page-title")?.focus()); }, { detail: "Closing audit and returning to dashboard…" });
@@ -93,7 +115,8 @@ export function AuditWorkspace({ state, update }) {
   const snapshot = audit.snapshot ?? { sourceName: "", sourceUploadedAt: "", takenAt: audit.createdAt };
   const snapshotLabel = `Snapshot of ${snapshot.sourceName || "inventory source"} taken ${new Date(snapshot.takenAt || audit.createdAt).toLocaleString()}`;
   const refreshItems = () => {
-    const items = state.inventory.filter((item) => categoryOf(item) === audit.category).map((item) => ({ ...item }));
+    const categories = audit.categories ?? [audit.category];
+    const items = state.inventory.filter((item) => categories.includes(categoryOf(item))).map((item) => ({ ...item }));
     if (!items.length) return toast(`No rows for ${String(audit.category).toUpperCase()} in the current source (${state.sourceName || "none loaded"}). Upload an updated file from the sidebar first.`, { variant: "error", duration: 6000 });
     if (!window.confirm(`Replace this audit's inventory snapshot with the current source (${state.sourceName})? Scans are kept, but expected quantities will change.`)) return;
     patch({ items, snapshot: { sourceName: state.sourceName, sourceUploadedAt: state.sourceUploadedAt ?? "", takenAt: new Date().toISOString() } });
@@ -197,9 +220,29 @@ export function AuditWorkspace({ state, update }) {
   };
   const locationSummary = [...audit.scans.reduce((map, scan) => map.set(scan.location, (map.get(scan.location) ?? 0) + (Number(scan.qty) || 0)), new Map())];
 
-  const view = closed && tab === "scan" ? "items" : phase === "paused" ? "items" : tab;
-  const tabList = closed ? [["items", "Audit"], ["sections", "Sections"]] : [["scan", "Scan"], ["items", "Audit"], ["sections", "Sections"]];
+  const view = closed && tab === "scan" ? "items" : phase === "paused" && tab !== "combine" ? "items" : tab;
+  const tabList = closed ? [["items", "Audit"], ["sections", "Sections"]] : [["scan", "Scan"], ["items", "Audit"], ["sections", "Sections"], ["combine", "Add audit"]];
   const tabs = <AnimatedTabs id="audit-workspace" tabs={tabList} value={view} onChange={setTab} className="w-[18rem] max-w-full" />;
+  const availableAudits = state.audits.filter((candidate) => candidate.id !== audit.id && candidate.status !== "completed");
+  const query = auditSearch.trim().toLocaleLowerCase();
+  const matchingAudits = availableAudits.filter((candidate) => [candidate.name, candidate.category, ...(candidate.categories ?? [])].some((value) => String(value ?? "").toLocaleLowerCase().includes(query)));
+  const hasStarted = (candidate) => candidate.phase === "running" || candidate.phase === "paused" || Boolean(candidate.startedAt) || candidate.scans.length > 0;
+  const auditGroups = [
+    ["In progress", matchingAudits.filter(hasStarted)],
+    ["Not started", matchingAudits.filter((candidate) => !hasStarted(candidate))],
+  ].filter(([, candidates]) => candidates.length);
+  const combinePanel = <Card><CardHeader><CardTitle>Add another audit</CardTitle><CardDescription>Search in-progress or not-started audits, then choose one to bring its items and saved work into {displayName}. You’ll confirm before anything changes.</CardDescription></CardHeader><CardContent className="space-y-3">
+    {availableAudits.length > 0 && <label className="relative block"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" /><Input value={auditSearch} onChange={(event) => setAuditSearch(event.target.value)} className="pl-9" placeholder="Search audits by name or category" aria-label="Search audits to add" /></label>}
+    {auditGroups.length ? auditGroups.map(([group, candidates]) => <section key={group} className="space-y-2"><h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{group} ({candidates.length})</h3>{candidates.map((candidate) => <div key={candidate.id} className="flex flex-wrap items-center gap-3 rounded-lg border p-3"><div className="min-w-0 flex-1"><p className="font-semibold uppercase">{candidate.name}</p><p className="text-sm text-slate-500">{candidate.items.length} reference SKUs · {candidate.scans.length} scans saved</p></div><Button variant="outline" onClick={() => setMergeCandidateId(candidate.id)}><Plus className="h-4 w-4" />Add to audit</Button></div>)}</section>)
+      : <p className="rounded-lg border border-dashed p-5 text-sm text-slate-500">{availableAudits.length ? "No audits match your search." : "No other in-progress or not-started audits are available to add."}</p>}
+  </CardContent></Card>;
+  const mergeConfirmSheet = <Sheet open={Boolean(combineCandidate)} onOpenChange={(open) => { if (!open) setMergeCandidateId(null); }}>
+    <SheetContent>
+      <SheetTitle>Confirm adding audit</SheetTitle>
+      <SheetDescription className="mt-2">{combineCandidate && <>Add <b>{combineCandidate.name}</b> to <b>{displayName}</b>? Its inventory, scans, locations, notes, and images will be combined, and it will no longer appear as a separate in-progress audit.</>}</SheetDescription>
+      <div className="mt-6 flex justify-end gap-2"><Button variant="outline" onClick={() => setMergeCandidateId(null)}>Cancel</Button><Button disabled={!combineCandidate} onClick={addAudit}>Confirm and add</Button></div>
+    </SheetContent>
+  </Sheet>;
 
   const toolbar = <div className={cn("flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-4 gap-y-2 transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none", view === "sections" ? "pointer-events-none translate-x-4 opacity-0" : "translate-x-0 opacity-100")} aria-hidden={view === "sections"} inert={view === "sections"}><div className="flex flex-wrap gap-3 text-xs text-slate-500">{view === "items" ? <><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-indigo-200" />Has note / known issue</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-emerald-200" />Complete</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />Still missing</span></> : <><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-rose-300" />Not in audit</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-indigo-300" />Known issue</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />Quantity differs</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-emerald-300" />Quantity met</span></>}</div><div ref={setControlsEl} className="flex items-center" /></div>;
 
@@ -299,7 +342,8 @@ export function AuditWorkspace({ state, update }) {
 
 
   const fullWidth = (panel, extra = null) => <div className="stagger flex min-w-0 flex-col gap-3 pb-24">{panel}{extra}</div>;
-  const baseContent = phase === "paused" ? fullWidth(itemsPanel, extraPanel)
+  const baseContent = view === "combine" ? fullWidth(combinePanel)
+    : phase === "paused" ? fullWidth(itemsPanel, extraPanel)
     : closed ? (view === "sections" ? fullWidth(sectionsPanel) : fullWidth(itemsPanel, <>{extraPanel}{finalPanel}</>))
     : view === "items" ? fullWidth(itemsPanel, extraPanel)
     : view === "sections" ? fullWidth(sectionsPanel)
@@ -307,7 +351,7 @@ export function AuditWorkspace({ state, update }) {
 
   const content = <>
     <div className={pinned && view === "items" ? "flex items-start gap-4" : ""}>
-    <div className="flex min-w-0 flex-1 flex-col gap-3"><div className="enter">{progressBar}</div>{!closed && phase === "paused" ? null : <div className="enter relative z-30 flex flex-wrap items-center justify-between gap-3" style={{ "--enter-delay": "50ms" }}>{tabs}{toolbar}</div>}<div key={view} className="stagger" data-hide-scrollbar="">{baseContent}</div></div>
+    <div className="flex min-w-0 flex-1 flex-col gap-3"><div className="enter">{progressBar}</div>{!closed && phase === "paused" && view !== "combine" ? null : <div className="enter relative z-30 flex flex-wrap items-center justify-between gap-3" style={{ "--enter-delay": "50ms" }}>{tabs}{toolbar}</div>}<div key={view} className="stagger" data-hide-scrollbar="">{baseContent}</div></div>
     {view === "items" && <ItemSheet item={detail} pinned={pinned} onPin={() => setPinned((value) => !value)} onClose={() => setDetail(null)} images={detail ? audit.itemImages?.[detailKey] ?? [] : []} onAddImages={detail ? addImages : undefined} onRemoveImage={removeImage} onSaveNote={detail && !closed ? saveNote : undefined} />}
     </div>
   </>;
@@ -315,7 +359,8 @@ export function AuditWorkspace({ state, update }) {
   const initialsField = (label) => <label className="grid gap-1 text-sm font-medium">{label}<Input className="w-48 uppercase" maxLength={5} value={initials} onChange={(event) => setInitials(event.target.value)} placeholder="e.g. AB" /></label>;
 
   if (phase === "running") {
-    return <Sheet open onOpenChange={(open) => { if (!open) saveAndClose(); }}>
+    return <>
+    <Sheet open onOpenChange={(open) => { if (!open) saveAndClose(); }}>
       <SheetContent side="top" className="!inset-0 !h-screen !w-screen !max-w-none !translate-y-0 overflow-y-auto rounded-none border-0 bg-slate-50 p-0 [&>button]:hidden">
         <SheetTitle className="sr-only">Audit in progress</SheetTitle>
         <SheetDescription className="sr-only">Scan inventory in the active audit, then save progress or complete the audit.</SheetDescription>
@@ -326,11 +371,13 @@ export function AuditWorkspace({ state, update }) {
       </div>
       <div className="w-full p-4 md:p-6">{content}</div>
       </SheetContent>
-    </Sheet>;
+    </Sheet>
+    {mergeConfirmSheet}
+    </>;
   }
 
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-start justify-between gap-4"><div><Badge variant={closed ? "success" : "warning"}>{closed ? "Audit closed" : phase === "paused" ? "Progress saved" : "Ready to start"}</Badge><h2 id="workspace-title" tabIndex={-1} className="mt-3 text-2xl font-bold uppercase">{displayName}</h2><p className="mt-1 text-slate-500"><span className="uppercase">{caseAbbreviation(audit.category)}</span> · {audit.items.length} reference SKUs · {snapshotLabel}{audit.initials ? ` · Associate ${closed ? audit.completedBy ?? audit.initials : audit.initials}` : ""}</p></div>{closed && <div className="flex flex-wrap items-center gap-2">{unlocking ? <><Input autoFocus type="password" inputMode="numeric" className="h-9 w-36" value={unlockCode} placeholder="Manager code" aria-label="Manager code" onChange={(event) => setUnlockCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && reopen()} /><Button onClick={reopen}><Pencil className="h-4 w-4" />Unlock</Button><Button variant="ghost" onClick={() => { setUnlocking(false); setUnlockCode(""); }}>Cancel</Button></> : <Button onClick={() => setUnlocking(true)}><Pencil className="h-4 w-4" />Edit audit</Button>}<Button variant="outline" onClick={() => setExportOpen(true)}><Download className="h-4 w-4" />Export results</Button>{audit.research ? <Button variant="outline" onClick={() => navigate("/research")}><FlaskConical className="h-4 w-4" />In research</Button> : <Button variant="outline" onClick={() => { patch({ research: "queued" }); toast("Added to research", { variant: "success" }); }}><FlaskConical className="h-4 w-4" />Add to research</Button>}</div>}</div>
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><Badge variant={closed ? "success" : "warning"}>{closed ? "Audit closed" : phase === "paused" ? "Progress saved" : "Ready to start"}</Badge><h2 id="workspace-title" tabIndex={-1} className="mt-3 text-2xl font-bold uppercase">{displayName}</h2><p className="mt-1 text-slate-500"><span className="uppercase">{caseAbbreviation(audit.category)}</span> · {audit.items.length} reference SKUs · {snapshotLabel}{audit.initials ? ` · Associate ${closed ? audit.completedBy ?? audit.initials : audit.initials}` : ""}</p></div>{!closed && phase === "paused" && <Button variant="outline" onClick={() => setTab("combine")}><Plus className="h-4 w-4" />Add audit</Button>}{closed && <div className="flex flex-wrap items-center gap-2">{unlocking ? <><Input autoFocus type="password" inputMode="numeric" className="h-9 w-36" value={unlockCode} placeholder="Manager code" aria-label="Manager code" onChange={(event) => setUnlockCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && reopen()} /><Button onClick={reopen}><Pencil className="h-4 w-4" />Unlock</Button><Button variant="ghost" onClick={() => { setUnlocking(false); setUnlockCode(""); }}>Cancel</Button></> : <Button onClick={() => setUnlocking(true)}><Pencil className="h-4 w-4" />Edit audit</Button>}<Button variant="outline" onClick={() => setExportOpen(true)}><Download className="h-4 w-4" />Export results</Button>{audit.research ? <Button variant="outline" onClick={() => navigate("/research")}><FlaskConical className="h-4 w-4" />In research</Button> : <Button variant="outline" onClick={() => { patch({ research: "queued" }); toast("Added to research", { variant: "success" }); }}><FlaskConical className="h-4 w-4" />Add to research</Button>}</div>}</div>
     <Sheet open={exportOpen} onOpenChange={setExportOpen}>
       <SheetContent>
         <SheetTitle>Choose export format</SheetTitle>
@@ -342,12 +389,20 @@ export function AuditWorkspace({ state, update }) {
         </div>
       </SheetContent>
     </Sheet>
+    {mergeConfirmSheet}
     {notice && <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm" role="status">{notice}</div>}
     {!closed && <Card><CardHeader><CardTitle>{phase === "paused" ? "Resume audit" : "Start audit"}</CardTitle><CardDescription>{phase === "paused" ? "Your progress is saved. This audit keeps its own snapshot of the inventory; use the update button only if you want the latest source." : "This audit uses a snapshot of the inventory taken when it was started, so new source uploads won't change it. Enter the associate's initials, then start. The workspace stays focused until you complete or close the audit."}</CardDescription></CardHeader><CardContent className="flex flex-wrap items-end gap-3">
       {initialsField("Associate initials")}
       <Button disabled={!cleanInitials} onClick={start}><Play className="h-4 w-4" />{phase === "paused" ? "Resume audit" : "Start audit"}</Button>
       {updateButton()}
     </CardContent></Card>}
+    <Sheet open={Boolean(combineCandidate)} onOpenChange={(open) => { if (!open) setMergeCandidateId(null); }}>
+      <SheetContent>
+        <SheetTitle>Confirm adding audit</SheetTitle>
+        <SheetDescription className="mt-2">{combineCandidate && <>Add <b>{combineCandidate.name}</b> to <b>{displayName}</b>? Its inventory, scans, locations, notes, and images will be combined, and it will no longer appear as a separate in-progress audit.</>}</SheetDescription>
+        <div className="mt-6 flex justify-end gap-2"><Button variant="outline" onClick={() => setMergeCandidateId(null)}>Cancel</Button><Button disabled={!combineCandidate} onClick={addAudit}>Confirm and add</Button></div>
+      </SheetContent>
+    </Sheet>
     {closed || phase === "paused" ? content : null}
   </div>;
 }

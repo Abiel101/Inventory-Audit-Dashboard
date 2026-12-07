@@ -137,6 +137,38 @@ export function buildAudit(inventory, category, name, index = 0, source = {}) {
   return { snapshot: { sourceName: source.sourceName ?? "", sourceUploadedAt: source.sourceUploadedAt ?? "", takenAt: new Date().toISOString() }, id: `audit-${Date.now()}-${index}`, name: name || `${category} audit`, category, items: inventory.filter((item) => categoryOf(item) === category).map((item) => ({ ...item })), scans: [], completedLocations: [], status: "in-progress", createdAt: new Date().toISOString(), completedAt: null };
 }
 
+export function combineAudits(audit, other) {
+  const categories = [...new Set([...(audit.categories ?? [audit.category]), ...(other.categories ?? [other.category])].filter(Boolean))];
+  const itemNotes = { ...other.itemNotes, ...audit.itemNotes };
+  Object.entries(other.itemNotes ?? {}).forEach(([key, note]) => {
+    const current = audit.itemNotes?.[key];
+    if (current && note && current !== note) itemNotes[key] = [...new Set([current, note])].join(" · ");
+  });
+  const itemImages = { ...audit.itemImages };
+  Object.entries(other.itemImages ?? {}).forEach(([key, images]) => {
+    itemImages[key] = [...new Set([...(audit.itemImages?.[key] ?? []), ...(images ?? [])])];
+  });
+  const completedLocations = [...new Set([...(audit.completedLocations ?? []), ...(other.completedLocations ?? [])])];
+  const mergedAuditIds = [...new Set([...(audit.mergedAuditIds ?? []), other.id, ...(other.mergedAuditIds ?? [])])];
+
+  return {
+    ...audit,
+    categories,
+    category: categories.join(" + "),
+    name: `${categories.join(" + ")} audit`,
+    items: [...audit.items, ...other.items],
+    scans: [...audit.scans, ...other.scans],
+    completedLocations,
+    sectionsCompleted: Math.max(audit.sectionsCompleted ?? 0, other.sectionsCompleted ?? 0, completedLocations.length),
+    initials: audit.initials || other.initials,
+    startedAt: [audit.startedAt, other.startedAt].filter(Boolean).sort()[0],
+    finalNote: [...new Set([audit.finalNote, other.finalNote].filter(Boolean))].join(" · "),
+    itemNotes,
+    itemImages,
+    mergedAuditIds,
+  };
+}
+
 // Known issues are flagged in advance by management and matched to scanned or expected pieces by SKU or style.
 export function findKnownIssue(issues = [], { sku, style } = {}) {
   return issues.find((issue) => (issue.sku && identifiersMatch(issue.sku, sku)) || (issue.style && (identifiersMatch(issue.style, style) || identifiersMatch(issue.style, sku)))) ?? null;

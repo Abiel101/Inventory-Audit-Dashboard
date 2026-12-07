@@ -18,7 +18,7 @@ const COLORS = {
 const fill = (argb) => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
 const border = { top: { style: "thin", color: { argb: COLORS.line } }, bottom: { style: "thin", color: { argb: COLORS.line } }, left: { style: "thin", color: { argb: COLORS.line } }, right: { style: "thin", color: { argb: COLORS.line } } };
 
-export const caseAbbreviation = (category) => String(category ?? "").split(/\s*[-–—]\s*/)[0].trim().toUpperCase();
+export const caseAbbreviation = (category) => String(category ?? "").split(/\s*\+\s*/).map((part) => part.split(/\s*[-–—]\s*/)[0].trim().toUpperCase()).filter(Boolean).join(" + ");
 
 export function exportFilename(audit, date = new Date()) {
   const pad = (value) => String(value).padStart(2, "0");

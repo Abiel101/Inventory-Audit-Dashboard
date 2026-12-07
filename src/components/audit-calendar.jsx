@@ -14,13 +14,16 @@ const SCHEDULE_KEY = "inventory-audit-schedule";
 const CODES_KEY = "inventory-audit-known-codes";
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-const statusLabel = { scheduled: "Not started", progress: "In progress", research: "Closed · needs research", complete: "Complete", overdue: "Overdue" };
+const statusLabel = { scheduled: "Not started", progress: "In progress", combinedProgress: "Combined · In progress", research: "Closed · needs research", complete: "Complete", combinedComplete: "Combined · Complete", overdue: "Overdue", combinedResearch: "Combined · Closed · needs research" };
 const statusStyle = {
   scheduled: "bg-indigo-100 text-indigo-800",
   progress: "bg-yellow-200 text-yellow-900",
+  combinedProgress: "bg-purple-100 text-purple-900 ring-1 ring-purple-300",
   research: "bg-orange-200 text-orange-900",
   complete: "bg-emerald-100 text-emerald-800",
+  combinedComplete: "bg-emerald-100 text-emerald-800 ring-2 ring-purple-300",
   overdue: "bg-rose-100 text-rose-800",
+  combinedResearch: "bg-orange-100 text-orange-900 ring-2 ring-purple-300",
 };
 
 const readJSON = (key, fallback) => {
@@ -30,7 +33,8 @@ const parseKey = (key) => new Date(`${key}T00:00:00`);
 const longDate = (key) => parseKey(key).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 
 function Chip({ code, status, className }) {
-  return <span className={cn("block truncate rounded uppercase px-1.5 py-0.5 text-[10px] font-semibold", statusStyle[status], className)} title={`${code} · ${statusLabel[status]}`}>{code}</span>;
+  const combined = status.startsWith("combined");
+  return <span className={cn("flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold", statusStyle[status], className)} title={`${code} · ${statusLabel[status]}`}><span className="truncate uppercase">{code}</span>{combined && <span className="shrink-0 rounded bg-white/70 px-1 text-[8px]">Combined</span>}</span>;
 }
 
 export function AuditCalendar({ state, update }) {
@@ -65,13 +69,18 @@ export function AuditCalendar({ state, update }) {
 
   const saveSchedule = (next) => { setSchedule(next); localStorage.setItem(SCHEDULE_KEY, JSON.stringify(next)); };
 
-  const auditsFor = (code) => audits.filter((audit) => audit.category === code);
-  const auditsForMonth = (code, key) => auditsFor(code).filter((audit) => String(audit.scheduledDate || audit.createdAt || "").slice(0, 7) === key.slice(0, 7));
+  const auditsFor = (code) => audits.filter((audit) => (audit.categories ?? [audit.category]).includes(code));
+  const auditsForMonth = (code, key) => auditsFor(code).filter((audit) => String(schedule[code] || audit.categoryScheduledDates?.[code] || audit.scheduledDate || audit.createdAt || "").slice(0, 7) === key.slice(0, 7));
   const codeStatus = (code, key) => {
     const related = auditsForMonth(code, key);
-    if (related.some((audit) => audit.status !== "completed")) return "progress";
+    const active = related.find((audit) => audit.status !== "completed");
+    if (active) return (active.categories ?? [active.category]).length > 1 ? "combinedProgress" : "progress";
     const closed = related.filter((audit) => audit.status === "completed").sort((left, right) => String(right.completedAt || right.createdAt).localeCompare(String(left.completedAt || left.createdAt)));
-    if (closed.length) return auditProgress(closed[0]) >= 100 ? "complete" : "research";
+    if (closed.length) {
+      const combined = (closed[0].categories ?? [closed[0].category]).length > 1;
+      const result = auditProgress(closed[0]) >= 100 ? "complete" : "research";
+      return combined ? `combined${result === "complete" ? "Complete" : "Research"}` : result;
+    }
     return key < todayKey ? "overdue" : "scheduled";
   };
 

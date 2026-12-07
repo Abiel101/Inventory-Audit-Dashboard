@@ -139,6 +139,10 @@ export function buildAudit(inventory, category, name, index = 0, source = {}) {
 
 export function combineAudits(audit, other) {
   const categories = [...new Set([...(audit.categories ?? [audit.category]), ...(other.categories ?? [other.category])].filter(Boolean))];
+  const categoryScheduledDates = {
+    ...(audit.categoryScheduledDates ?? (audit.scheduledDate ? { [audit.category]: audit.scheduledDate } : {})),
+    ...(other.categoryScheduledDates ?? (other.scheduledDate ? { [other.category]: other.scheduledDate } : {})),
+  };
   const itemNotes = { ...other.itemNotes, ...audit.itemNotes };
   Object.entries(other.itemNotes ?? {}).forEach(([key, note]) => {
     const current = audit.itemNotes?.[key];
@@ -156,6 +160,7 @@ export function combineAudits(audit, other) {
     categories,
     category: categories.join(" + "),
     name: `${categories.join(" + ")} audit`,
+    categoryScheduledDates,
     items: [...audit.items, ...other.items],
     scans: [...audit.scans, ...other.scans],
     completedLocations,

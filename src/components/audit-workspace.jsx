@@ -163,6 +163,7 @@ export function AuditWorkspace({ state, update }) {
     const match = inventoryFor(scan);
     return match ? categoryOf(match) : null;
   };
+  const auditItemFor = (scan) => audit.items.find((item) => identifiersMatch(item.sku, scan.sku)) ?? audit.items.find((item) => identifiersMatch(item.style, scan.sku));
 
   const detailKey = detail ? compareKey(detail.sku) : "";
   const addImages = async (files) => {
@@ -206,7 +207,7 @@ export function AuditWorkspace({ state, update }) {
     { accessorKey: "description", header: "Description", meta: "wide", cell: ({ getValue }) => getValue() ? <Tooltip><TooltipTrigger asChild><span className="block w-[16rem] max-w-[16rem] cursor-default truncate whitespace-nowrap">{getValue()}</span></TooltipTrigger><TooltipContent className="max-w-md">{getValue()}</TooltipContent></Tooltip> : null },
     { accessorKey: "style", header: "Style" },
     { accessorKey: "location", header: "Location" },
-    { id: "case", header: "Case code", accessorFn: (scan) => tally.status(scan) === "extra" ? caseFor(scan) ? caseAbbreviation(caseFor(scan)) : "Unknown" : caseAbbreviation(audit.category), cell: ({ row, getValue }) => tally.status(row.original) === "extra" ? <span className="font-semibold uppercase">{caseFor(row.original) ? `In ${getValue()}` : "Not in any inventory case"}</span> : <span className="uppercase">{getValue()}</span> },
+    { id: "case", header: "Case code", accessorFn: (scan) => { const category = tally.status(scan) === "extra" ? caseFor(scan) : auditItemFor(scan) ? categoryOf(auditItemFor(scan)) : null; return category ? caseAbbreviation(category) : "Unknown"; }, cell: ({ row, getValue }) => tally.status(row.original) === "extra" ? <span className="font-semibold uppercase">{caseFor(row.original) ? `In ${getValue()}` : "Not in any inventory case"}</span> : <span className="uppercase">{getValue()}</span> },
     { accessorKey: "qty", header: "Scanned" },
     { id: "total", header: "Audit total", accessorFn: (scan) => tally.totalFor(scan).total, cell: ({ row }) => { const { total, expected } = tally.totalFor(row.original); return expected === null ? `${total} / —` : `${total} / ${expected}`; } },
     { id: "result", header: "Result", accessorFn: (scan) => tally.status(scan), cell: ({ getValue }) => <Badge variant={resultVariant[getValue()]}>{resultLabel[getValue()]}</Badge> },

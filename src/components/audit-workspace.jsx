@@ -272,12 +272,18 @@ export function AuditWorkspace({ state, update }) {
   }, new Map());
   const itemRows = [...tally.expected].map(([sku, expected]) => {
     const item = audit.items.find((entry) => entry.sku === sku);
+    const itemCategories = [...new Set(audit.items.filter((entry) => compareKey(entry.sku) === compareKey(sku)).map(categoryOf))];
     const stock = stockByKey.get(compareKey(sku));
     const scanned = tally.scanned.get(sku) ?? 0;
-    return { sku, note: audit.itemNotes?.[compareKey(sku)] ?? "", description: item?.description ?? "", style: item?.style ?? "", onHand: stock?.onHand ?? null, availableToSell: stock?.availableToSell ?? null, expected, scanned, remaining: Math.max(expected - scanned, 0), over: Math.max(scanned - expected, 0) };
+    return { sku, note: audit.itemNotes?.[compareKey(sku)] ?? "", description: item?.description ?? "", style: item?.style ?? "", auditCategories: itemCategories, onHand: stock?.onHand ?? null, availableToSell: stock?.availableToSell ?? null, expected, scanned, remaining: Math.max(expected - scanned, 0), over: Math.max(scanned - expected, 0) };
   });
+  const auditCategories = audit.categories ?? [audit.category];
+  const categoryColors = ["bg-sky-100 text-sky-800 ring-sky-200", "bg-violet-100 text-violet-800 ring-violet-200", "bg-amber-100 text-amber-900 ring-amber-200", "bg-emerald-100 text-emerald-800 ring-emerald-200"];
+  const categoryColor = (category) => categoryColors[Math.max(0, auditCategories.indexOf(category)) % categoryColors.length];
+  const isCombinedAudit = auditCategories.length > 1;
   const itemColumns = [
     { accessorKey: "sku", header: "SKU" },
+    ...(isCombinedAudit ? [{ accessorKey: "auditCategories", header: "Audit", enableSorting: false, cell: ({ row }) => <div className="flex flex-wrap gap-1">{row.original.auditCategories.map((category) => <Badge key={category} className={`border-transparent ring-1 ${categoryColor(category)}`}>{caseAbbreviation(category)}</Badge>)}</div> }] : []),
     { accessorKey: "description", header: "Description", meta: "wide" },
     { accessorKey: "style", header: "Style" },
     { accessorKey: "onHand", header: "On hand", cell: ({ getValue }) => getValue() ?? "—" },
@@ -293,7 +299,7 @@ export function AuditWorkspace({ state, update }) {
     { id: "over", label: "Over", test: (row) => row.over > 0 },
     { id: "notes", label: "Has note", test: (row) => Boolean(row.note) },
   ];
-  const itemsPanel = <Card><CardHeader className="p-3 pb-1"><CardTitle className="text-sm">Audit Items</CardTitle><CardDescription className="text-xs">Everything expected in this audit. Sort by Remaining to see what is still missing.</CardDescription></CardHeader><CardContent className="p-3 pt-0 text-xs [&_td]:px-2 [&_td]:py-1 [&_th]:h-7 [&_th]:px-2"><DataTable fillScreen controlsTarget={controlsEl} columns={itemColumns} persistKey={`${audit.id}:items`} columnsKey="audit-items" data={itemRows} filters={itemFilters} searchPlaceholder="Search audit items..." onRowClick={openDetail} rowClassName={(row) => row.note ? "bg-indigo-100 hover:bg-indigo-200" : issueFor(row) ? issueTone : row.over ? "bg-rose-100 hover:bg-rose-200" : row.remaining ? "" : "bg-emerald-50 hover:bg-emerald-50"} /></CardContent></Card>;
+  const itemsPanel = <Card><CardHeader className="p-3 pb-1"><CardTitle className="text-sm">Audit Items</CardTitle><CardDescription className="text-xs">Everything expected in this audit. Sort by Remaining to see what is still missing.</CardDescription>{isCombinedAudit && <div className="flex flex-wrap gap-2 pt-2" aria-label="Audit color key">{auditCategories.map((category) => <Badge key={category} className={`border-transparent ring-1 ${categoryColor(category)}`}>{caseAbbreviation(category)}</Badge>)}</div>}</CardHeader><CardContent className="p-3 pt-0 text-xs [&_td]:px-2 [&_td]:py-1 [&_th]:h-7 [&_th]:px-2"><DataTable fillScreen controlsTarget={controlsEl} columns={itemColumns} persistKey={`${audit.id}:items`} columnsKey="audit-items" data={itemRows} filters={itemFilters} searchPlaceholder="Search audit items..." onRowClick={openDetail} rowClassName={(row) => row.note ? "bg-indigo-100 hover:bg-indigo-200" : issueFor(row) ? issueTone : row.over ? "bg-rose-100 hover:bg-rose-200" : row.remaining ? "" : "bg-emerald-50 hover:bg-emerald-50"} /></CardContent></Card>;
   const extraRows = [...audit.scans.filter((scan) => tally.status(scan) === "extra").reduce((map, scan) => {
     const key = compareKey(scan.sku);
     const row = map.get(key) ?? { sku: scan.sku, description: scan.description ?? "", style: scan.style ?? "", scanned: 0, locations: new Set() };

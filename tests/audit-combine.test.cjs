@@ -11,14 +11,14 @@ test("combining audits keeps their categories and saved work together", async ()
       id: "md", name: "MD audit", category: "MD - Mens", status: "in-progress",
       items: [{ sku: "1", quantity: 2 }], scans: [{ id: "scan-1", sku: "1", qty: 1 }],
       completedLocations: ["100"], itemNotes: { "1": "Counted once" }, itemImages: { "1": ["md.png"] },
-      finalNote: "MD note", startedAt: "2026-01-01T10:00:00Z",
+      finalNote: "MD note", startedAt: "2026-01-01T10:00:00Z", scheduledDate: "2026-01-01",
     };
     const other = {
       id: "mid", name: "MID audit", category: "MID - Jewelry", status: "in-progress",
       items: [{ sku: "2", quantity: 3 }], scans: [{ id: "scan-2", sku: "2", qty: 2 }],
       completedLocations: ["200"], itemNotes: { "1": "Rechecked", "2": "MID note" },
       itemImages: { "1": ["mid.png"] }, finalNote: "MID note",
-      startedAt: "2026-01-02T10:00:00Z",
+      startedAt: "2026-01-02T10:00:00Z", scheduledDate: "2026-01-02",
     };
 
     const combined = combineAudits(current, other);
@@ -35,6 +35,7 @@ test("combining audits keeps their categories and saved work together", async ()
     assert.deepEqual(combined.itemImages, { "1": ["md.png", "mid.png"] });
     assert.equal(combined.finalNote, "MD note · MID note");
     assert.deepEqual(combined.mergedAuditIds, ["mid"]);
+    assert.deepEqual(combined.categoryScheduledDates, { "MD - Mens": "2026-01-01", "MID - Jewelry": "2026-01-02" });
   } finally {
     await server.close();
   }
